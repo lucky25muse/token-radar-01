@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Radar — pre-token protocols ranked by what their token would be worth</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip" href="#board">Skip to the board</a>
+<header class="masthead">
+  <div class="wrap masthead-in">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">Token Radar</span>
+    </div>
+    <p class="brand-sub">A protocol's launch is the token it may issue one day. This board ranks the protocols that record no token by what that token would be worth if the record stayed as it is.</p>
+    <div class="masthead-meta" id="meta"></div>
+  </div>
+</header>
+<main class="wrap" id="board" tabindex="-1">
+  <section class="hero" id="hero" aria-live="polite"></section>
+  <section class="method" id="method" aria-labelledby="method-title"></section>
+  <section class="controls" id="controls" aria-label="Filter and sort the board"></section>
+  <section class="tablewrap" id="tablewrap" aria-labelledby="table-title"></section>
+  <section class="market" id="market" aria-labelledby="market-title" hidden></section>
+  <footer class="colophon" id="colophon"></footer>
+</main>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="false" aria-labelledby="drawer-title" hidden></aside>
+<div class="scrim" id="scrim" hidden></div>
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
