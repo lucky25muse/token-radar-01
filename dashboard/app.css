@@ -178,6 +178,13 @@ a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset:
 .formula dd { margin: var(--s1) 0 0; color: var(--ink); }
 .formula em { color: var(--accent); font-style: normal; }
 
+/* ---------------------------------------------------------------- the audit */
+
+.audit { padding: var(--s4) 0; }
+.audit .formula dt em { color: var(--accent); }
+.audit-check { margin: var(--s3) 0 0; color: var(--ink-3); font-size: 14px; line-height: 1.7; max-width: 78ch; }
+.audit-check b { color: var(--ink-2); }
+
 /* ---------------------------------------------------------------- controls */
 
 .controls {

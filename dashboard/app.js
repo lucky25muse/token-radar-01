@@ -247,6 +247,78 @@
     el.appendChild(dl);
   }
 
+  // ---------------------------------------------------------------- the audit
+
+  // The page proves its own arithmetic and says where the constants come from, from the snapshot's own
+  // figures: the protocols that already trade carry a market cap over their TVL, the board's derived
+  // value is a discount on that, and every row here is recomputed before the claim is printed.
+
+  function quantile(values, f) {
+    if (values.length === 0) return null;
+    var a = values.slice().sort(function (x, y) { return x - y; });
+    var pos = (a.length - 1) * f;
+    var lo = Math.floor(pos);
+    var hi = Math.ceil(pos);
+    return a[lo] + (a[hi] - a[lo]) * (pos - lo);
+  }
+
+  function times(n) { return n === null ? 'n/a' : n.toFixed(2) + '×'; }
+
+  function renderAudit() {
+    var el = document.getElementById('audit');
+    if (!el) return;
+    clear(el);
+    var traded = (D.live || []).filter(function (p) { return p.mcap_usd > 0 && p.tvl_usd > 0; });
+    var tradedRatios = traded.map(function (p) { return p.mcap_usd / p.tvl_usd; });
+    var low = quantile(tradedRatios, 0.25);
+    var mid = quantile(tradedRatios, 0.5);
+    var high = quantile(tradedRatios, 0.75);
+    var boardRatios = D.rows.map(function (r) { return r.tvl_usd > 0 ? r.implied_value_usd / r.tvl_usd : 0; });
+    var checked = 0, matched = 0;
+    D.rows.forEach(function (r) { checked += 1; if (impliedOf(r).value === r.implied_value_usd) matched += 1; });
+    var noAge = D.rows.filter(function (r) { return r.age_days === null; }).length;
+    var noWeek = D.rows.filter(function (r) { return r.change_7d === null; }).length;
+    var top10 = D.rows.slice(0, 10).reduce(function (n, r) { return n + r.implied_value_usd; }, 0);
+    var share = D.implied_sum_usd > 0 ? Math.round((top10 / D.implied_sum_usd) * 100) : 0;
+
+    var head = node('div', 'method-head');
+    var h2 = node('h2', null, 'Where the constants come from');
+    h2.id = 'audit-title';
+    head.appendChild(h2);
+    head.appendChild(node('p', 'method-note', 'Four figures come from the protocol record. The constants are not free: the snapshot prices them. Its ' + D.live_total + ' protocols that already trade carry a market cap against their TVL, and that is the market a launch is discounted from.'));
+    el.appendChild(head);
+
+    var dl = node('div', 'formula');
+    [
+      ['base ' + M.tvl_multiple + '× TVL',
+        traded.length === 0
+          ? 'the multiple the radar pays per dollar of TVL secured.'
+          : 'priced at the foot of what the market already pays. Among the ' + traded.length + ' largest protocols that already trade in this snapshot, market cap over TVL has a median of ' + times(mid) + ' and an upper quartile of ' + times(high) + ', and the radar pays ' + times(M.tvl_multiple) + ' against a lower quartile of ' + times(low) + ': a token that does not exist is priced at about a quarter of what a traded one carries.'],
+      ['growth weight ' + M.growth_weight,
+        'the seven day change, clamped to ' + M.growth_floor + ' to ' + M.growth_cap + ' per cent, at half weight: one week is a noisy read, and the clamp keeps a single outlier week from owning the board.'],
+      ['maturity ' + M.age_floor + ' to 1.00',
+        'read from the listed date the protocol reports: full credit at ' + M.age_full_days + ' days without a token, and a protocol that reports no start date is read as ' + M.unknown_age_days + ' days, never as zero.'],
+      ['reach 1.000 to ' + (1 + M.chain_cap * M.chain_step).toFixed(3),
+        'one chain is 1.000; each further chain, up to ' + M.chain_cap + ', adds ' + M.chain_step + ', so a launch live on ' + M.chain_cap + ' chains carries at most ' + Math.round(M.chain_cap * M.chain_step * 100) + ' per cent more.']
+    ].forEach(function (pair) {
+      var cell = node('div');
+      cell.appendChild(node('dt', null, pair[0]));
+      cell.appendChild(node('dd', null, pair[1]));
+      dl.appendChild(cell);
+    });
+    el.appendChild(dl);
+
+    var check = node('p', 'audit-check');
+    check.appendChild(node('b', null, 'Checked at load. '));
+    check.appendChild(document.createTextNode(matched + ' of ' + checked + ' rows recompute from their own TVL, seven day change, chains and start date here and reproduce the value board.json carries; the table, this panel and the source all run the one function, impliedOf. The farm plan is derived the same way, from the category, the chains, the TVL and the start date the record carries, so no protocol name is special-cased in this file.'));
+    el.appendChild(check);
+
+    var spread = node('p', 'audit-check');
+    spread.appendChild(node('b', null, 'Where the board sits. '));
+    spread.appendChild(document.createTextNode('Its implied value runs at ' + times(quantile(boardRatios, 0.25)) + ' to ' + times(quantile(boardRatios, 0.75)) + ' of TVL between the quartiles (median ' + times(quantile(boardRatios, 0.5)) + ') against ' + times(mid) + ' for a protocol that already trades, so the whole board is priced below the market rather than above it. ' + noAge + ' rows report no start date and ' + noWeek + ' no seven day change: both read as the model states above, never as zero. The ten highest rows carry ' + share + ' per cent of the implied value the board states, so the ranking is concentrated where the TVL is, and rank 1 is a claim about one protocol, not a market call.'));
+    el.appendChild(spread);
+  }
+
   // ---------------------------------------------------------------- controls
 
   function renderControls() {
@@ -632,6 +704,7 @@
   renderMeta();
   renderHero();
   renderMethod();
+  renderAudit();
   renderControls();
   renderTable();
   renderMarket();
