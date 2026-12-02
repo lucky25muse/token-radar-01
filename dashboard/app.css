@@ -305,6 +305,8 @@ thead th.num, tbody td.num { text-align: right; }
 
 tbody tr { border-bottom: 1px solid var(--rule); cursor: pointer; }
 tbody tr:hover { background: var(--surface); }
+tbody tr:nth-child(even) { background: var(--surface-2); }
+tbody tr:nth-child(even):hover { background: #e6ddc9; }
 tbody tr.is-open { background: var(--surface); box-shadow: inset 2px 0 0 var(--accent); }
 tbody td { padding: var(--s3) var(--s3) var(--s3) 0; vertical-align: top; font-size: 14px; }
 tbody td.num { font-family: var(--mono); font-size: 14px; }

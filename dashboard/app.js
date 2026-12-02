@@ -701,14 +701,17 @@
   });
   document.getElementById('scrim').addEventListener('click', closeDrawer);
 
-  renderMeta();
-  renderHero();
-  renderMethod();
-  renderAudit();
-  renderControls();
-  renderTable();
-  renderMarket();
-  renderColophon();
+  function guarded(label, fn) {
+    try { fn(); } catch (e) { if (window.console && console.error) console.error('Token Radar: ' + label + ' failed to render', e); }
+  }
+  guarded('meta', renderMeta);
+  guarded('hero', renderHero);
+  guarded('method', renderMethod);
+  guarded('audit', renderAudit);
+  guarded('controls', renderControls);
+  guarded('table', renderTable);
+  guarded('market', renderMarket);
+  guarded('colophon', renderColophon);
   main.setAttribute('aria-busy', 'false');
 
   if (state.open && bySlug[state.open]) openDrawer(state.open);
