@@ -136,6 +136,40 @@
     ];
   }
 
+  // The farm plan's cost and time, totalled from the same capital, hold, gas and action counts the seven
+  // steps use. The page recomputes it from the row, so board.json's farm_budget and the drawer never
+  // disagree: capital stays in the position and is withdrawable; cash is the gas and fees the plan spends.
+  function farmBudget(row) {
+    var capital = capitalFor(row);
+    var hold = holdFor(row.age_days);
+    var weeks = Math.ceil(hold / 7);
+    var gasSetup = capital >= 150 ? 8 : 4;
+    var gasWeekly = 2;
+    var gasHold = gasWeekly * weeks;
+    var exitGas = capital >= 150 ? 8 : 4;
+    var cash = gasSetup + gasHold + exitGas;
+    return {
+      capital_usd: capital,
+      hold_days: hold,
+      weeks: weeks,
+      gas_setup_usd: gasSetup,
+      gas_weekly_usd: gasWeekly,
+      gas_hold_usd: gasHold,
+      exit_gas_usd: exitGas,
+      cash_cost_usd: cash,
+      all_in_cost_usd: capital + cash,
+      hands_on_minutes: 45 + 20 * weeks,
+      break_even_usd: cash
+    };
+  }
+
+  function hoursMinutes(m) {
+    if (!isFinite(m) || m <= 0) return 'n/a';
+    var h = Math.floor(m / 60), mm = m % 60;
+    if (h === 0) return mm + ' min';
+    return h + ' h' + (mm ? ' ' + mm + ' min' : '');
+  }
+
   // ---------------------------------------------------------------- state
 
   function readHash() {
@@ -620,6 +654,29 @@
       ol.appendChild(li);
     });
     el.appendChild(ol);
+
+    var h3b = node('h3', null, 'What the farm costs all-in');
+    el.appendChild(h3b);
+    var b = farmBudget(row);
+    var budget = document.createElement('dl');
+    budget.className = 'facts';
+    [
+      ['Capital locked', usd(b.capital_usd) + ' for ' + b.hold_days + ' days; withdrawable if the position holds'],
+      ['Gas and fees', usd(b.gas_setup_usd) + ' to set up + ' + usd(b.gas_weekly_usd) + ' a week for ' + b.weeks + ' weeks (' + usd(b.gas_hold_usd) + ') + ' + usd(b.exit_gas_usd) + ' to exit = ' + usd(b.cash_cost_usd) + ' spent'],
+      ['All-in committed', usd(b.all_in_cost_usd) + ' = ' + usd(b.capital_usd) + ' locked + ' + usd(b.cash_cost_usd) + ' spent'],
+      ['Hands-on time', hoursMinutes(b.hands_on_minutes) + ' over the ' + b.hold_days + ' day hold'],
+      ['Break-even', 'a launch worth more than ' + usd(b.break_even_usd) + ' of gas and fees, on top of the capital you withdraw']
+    ].forEach(function (pair) {
+      var d = node('div');
+      d.appendChild(node('dt', null, pair[0]));
+      d.appendChild(node('dd', null, pair[1]));
+      budget.appendChild(d);
+    });
+    el.appendChild(budget);
+
+    var bnote = node('p', 'why');
+    bnote.textContent = 'The board prices this protocol at ' + usd(row.implied_value_usd) + ' if its record holds; the plan above commits ' + usd(b.all_in_cost_usd) + ', of which ' + usd(b.cash_cost_usd) + ' is spent and ' + usd(b.capital_usd) + ' is capital you can withdraw.';
+    el.appendChild(bnote);
 
     var h3f = node('h3', null, 'The record');
     el.appendChild(h3f);

@@ -81,6 +81,25 @@ export interface FarmStep {
   time: string;
 }
 
+/**
+ * The farm plan's cost and time, totalled. Every figure is derived from the same record the seven steps
+ * read (category, chains, TVL, age): capital and the gas of each action, summed over the hold, plus the
+ * hands-on minutes and the cash the plan must earn back before it pays for itself.
+ */
+export interface FarmBudget {
+  capital_usd: number;
+  hold_days: number;
+  weeks: number;
+  gas_setup_usd: number;
+  gas_weekly_usd: number;
+  gas_hold_usd: number;
+  exit_gas_usd: number;
+  cash_cost_usd: number;
+  all_in_cost_usd: number;
+  hands_on_minutes: number;
+  break_even_usd: number;
+}
+
 /** One row of board.json: the ranked board's row, with the model's own inputs. */
 export interface BoardRow {
   rank: number;
@@ -107,6 +126,7 @@ export interface BoardRow {
     reach_multiplier: number;
     age_days: number | null;
   };
+  farm_budget: FarmBudget;
   farm_steps: string[];
 }
 
@@ -128,6 +148,7 @@ export interface RadarRow {
   growth_multiplier: number;
   maturity_multiplier: number;
   reach_multiplier: number;
+  farm_budget: FarmBudget;
 }
 
 /** A live-token protocol: it already trades, so the page shows the market's own value. */
@@ -299,6 +320,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       reach_multiplier: round4(s.v.reachMult),
       age_days: s.v.age,
     },
+    farm_budget: farmBudget(s.p, s.v.age),
     farm_steps: farmSteps(s.p, s.v.age).map(stepText),
   }));
 }
@@ -401,6 +423,37 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   ];
 }
 
+/**
+ * The cost and time of a protocol's farm plan, totalled from the same inputs farmSteps uses: the capital
+ * the protocol's TVL sets, the hold its age sets, the setup and weekly gas, and the minutes each step
+ * takes. Capital is money that stays in the position and is withdrawable; cash_cost is gas and fees the
+ * plan spends and must earn back, so it is the plan's break-even. dashboard/app.js carries the same
+ * function and recomputes it from each row, so board.json and the page never disagree.
+ */
+export function farmBudget(p: SnapshotProtocol, age: number | null): FarmBudget {
+  const capital = capitalFor(p);
+  const hold = holdDaysFor(age);
+  const weeks = Math.ceil(hold / 7);
+  const gasSetup = capital >= 150 ? 8 : 4;
+  const gasWeekly = 2;
+  const gasHold = gasWeekly * weeks;
+  const exitGas = capital >= 150 ? 8 : 4;
+  const cash = gasSetup + gasHold + exitGas;
+  return {
+    capital_usd: capital,
+    hold_days: hold,
+    weeks,
+    gas_setup_usd: gasSetup,
+    gas_weekly_usd: gasWeekly,
+    gas_hold_usd: gasHold,
+    exit_gas_usd: exitGas,
+    cash_cost_usd: cash,
+    all_in_cost_usd: capital + cash,
+    hands_on_minutes: 45 + 20 * weeks,
+    break_even_usd: cash,
+  };
+}
+
 /** The live-token protocols, by market cap, for the page's market view. */
 export function liveRows(snapshot: Snapshot): LiveRow[] {
   return snapshot.protocols
@@ -438,6 +491,7 @@ export function radarRow(row: BoardRow): RadarRow {
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
     reach_multiplier: row.model.reach_multiplier,
+    farm_budget: row.farm_budget,
   };
 }
 
