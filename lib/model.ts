@@ -254,8 +254,8 @@ const DERIVATIVE_CATEGORIES = new Set([
   'CEX',
 ]);
 
-/** A whole word naming a wrapped, staked or exchange-branded product of another token. */
-const DERIVATIVE_WORD = /\b(wrapped|staked|staking)\b/i;
+/** A whole word naming a wrapped, staked, bridged, restaked or exchange-branded product of another token. */
+const DERIVATIVE_WORD = /\b(wrapped|staked|staking|bridged|restaked)\b/i;
 const EXCHANGE_PREFIX = /^(Binance|Coinbase|Bybit|Kraken|Bitget|OKX|Bitfinex|Gemini)\b/i;
 
 /** Whether a protocol records no token at all. */
@@ -539,7 +539,7 @@ function setAsideReason(p: SnapshotProtocol): string {
   if (!isPreToken(p)) return 'records a token that already trades';
   if (p.category !== null && DERIVATIVE_CATEGORIES.has(p.category)) return 'a ' + p.category.toLowerCase() + ' product of a token that already trades';
   if (RELEASE_MARKER.test(p.name)) return 'a versioned pool of another protocol';
-  if (DERIVATIVE_WORD.test(p.name)) return 'a wrapped or staked product of a token that already trades';
+  if (DERIVATIVE_WORD.test(p.name)) return 'a wrapped, staked, bridged or restaked product of a token that already trades';
   if (EXCHANGE_PREFIX.test(p.name)) return "an exchange's own product";
   return 'not a launch candidate';
 }

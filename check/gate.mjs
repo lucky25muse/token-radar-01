@@ -103,7 +103,7 @@ const isCandidate = (p) => {
   if (!(p.mcap_usd === null && p.gecko_id === null && p.symbol === null)) return false;
   if (p.category !== null && DERIV_CATS.has(p.category)) return false;
   if (/\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/.test(p.name)) return false;
-  if (/\b(wrapped|staked|staking)\b/i.test(p.name)) return false;
+  if (/\b(wrapped|staked|staking|bridged|restaked)\b/i.test(p.name)) return false;
   if (/^(Binance|Coinbase|Bybit|Kraken|Bitget|OKX|Bitfinex|Gemini)\b/i.test(p.name)) return false;
   return true;
 };
