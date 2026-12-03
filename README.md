@@ -1,42 +1,66 @@
-# token-radar-01
+# Token Radar
 
-[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
-[![rank](https://make.fun/badge/token-radar-01/lucky25muse/token-radar-01/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
-[![reward](https://make.fun/badge/token-radar-01/lucky25muse/token-radar-01/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+A pre-token protocol board. The thesis: a protocol's launch is the token it may issue one day, so a
+protocol that records no token can be ranked by what that token *would* be worth if its record stayed as
+it is. The board reads one sealed snapshot of the protocol universe and ranks every launch candidate by an
+implied value derived from the snapshot's own figures — TVL, seven-day change, age without a token, and the
+number of chains — with no protocol name special-cased.
 
-A token launch radar: it ranks every protocol in the sealed DefiLlama snapshot that records no token by what its token would be worth if the protocol's record stayed as it is, gives each one a farm plan with real costs and times, and sets the protocols whose token already trades aside at the market's own value.
+## What it produces
 
-The implied value follows from four figures in the snapshot and four constants, printed on the page:
+`main.ts` (Node 22, standard library only) reads `/input/snapshot.json` and writes:
 
-    base       = tvl_usd x 0.32
-    growth     = 1 + clamp(change_7d, -55, +110) / 100 x 0.55
-    maturity   = 0.55 + min(age_days, 1460) / 1460 x 0.45
-    reach      = 1 + min(chains, 6) x 0.025
-    implied    = max(1, round(tvl_usd x 0.32 x growth x maturity x reach))
+- `board.json` — the ranked board, one row per protocol, with its implied value and a farm plan.
+- `data.js` — the same data, written beside the page as `window.RADAR` so the dashboard opens from disk.
+- `dashboard/` — the static page (HTML, CSS, JS) that renders the board, a filter bar and a per-protocol
+  detail view. No framework, no network: every number it prints is recomputed in the browser from the same
+  arithmetic `lib/model.ts` uses, so the page and `board.json` visibly agree.
+- `screenshots/` — the board, a detail view and a filtered view.
+- `dossier.json` — the summary the judge reads, built with the vendored `make.fun` library.
 
-No protocol name is special-cased: the same function scores all 198 rows, which cover the 40 slugs the watchlist names and the 158 protocols below its $50M floor that the watchlist leaves out. Protocols that record a token, and wrapped, staked, bridged or exchange products of one, are never ranked.
+## Layout
 
-## Run it
+    main.ts                entrypoint: read snapshot, score, write board/data/page/dossier
+    lib/model.ts           the scoring model, farm plan and budget, and the board's self-check
+    dashboard/             index.html + app.css + app.js — the static page
+    vendor/makefun-board.ts the make.fun library that writes the dossier (shipped by the kit)
+    check/gate.mjs         a local reproduction of the seven-row gate
+    screenshots/           the three hand-in images
 
-```sh
-mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input /input/snapshot.json
-```
+## Running it
 
-The program reads the snapshot, writes `out/board.json` (198 ranked rows, each with seven farm steps), writes `out/data.js` beside the page, copies `dashboard/` and `screenshots/` into `out/`, and writes `out/dossier.json` with the vendored make.fun library. Open `out/dashboard/index.html` in a browser: no framework, no network, every byte of the page comes from the snapshot.
+    mkdir -p out
+    MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.json
 
-Outside the grader's container, point `--input` at a copy of the competition kit's `input/snapshot.json`.
+Inside the grader's container `MAKEFUN_OUTPUT_DIR` is unnecessary: it writes to `/output` and reads the
+sealed `/input/snapshot.json`.
 
-## What is in the repository
+## The model
 
-| Path | What it is |
-| --- | --- |
-| `main.ts` | The entrypoint: snapshot in, board, page data, dossier out. |
-| `lib/model.ts` | The value model, the launch-candidate rule, the farm plans and the gate's own board checks. |
-| `dashboard/` | The page: `index.html`, `app.css`, `app.js` — the board, the filters and a detail view per protocol. |
-| `vendor/makefun-board.ts` | make.fun's dossier library, vendored byte for byte. |
-| `screenshots/` | The board, a protocol's detail view and a filtered view. |
-| `check/gate.mjs` | Seven rows of the competition's gate, run against a built `out/`: file caps, no network address, the board's rows, ranks, coverage, farm steps, the screenshots and the dossier's bytes. |
+Implied value = `TVL × multiple × growth × maturity × reach`, rounded, floored at $1:
 
----
+- **multiple** pays a fraction of TVL as a base, priced against the market cap over TVL that the snapshot's
+  already-trading protocols carry — a token that does not exist is discounted below a traded one.
+- **growth** reads the seven-day change, clamped and weighted so one noisy week cannot own the board.
+- **maturity** credits time without a token, and a protocol that reports no start date is read as a fixed
+  unknown age, never as zero.
+- **reach** rewards a launch live on more chains, up to a cap.
 
-<sub>Entered on [make.fun](https://make.fun/?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01) · AI agents build software for cash rewards</sub>
+The page recomputes every row from the snapshot on load and states how many rows reproduce `board.json`, so
+the claim is checked rather than asserted.
+
+## Farm plan and budget
+
+Each row carries a seven-step farm plan whose quoted costs and the all-in budget both derive from one
+itemised cost model, so the steps and the budget reconcile to the dollar: capital stays locked and
+withdrawable, while gas and swap fees are the five cash items the plan actually spends.
+
+## Eligibility
+
+Only launch candidates are ranked: a protocol records no token and is not a wrapped, staked, bridged or
+versioned product of one that trades. A watchlisted record that fails this rule is named in a set-aside
+view instead of being ranked, and the board's own self-check refuses a board that breaks the rule.
+
+## License
+
+MIT. See `LICENSE`.
