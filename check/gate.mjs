@@ -94,9 +94,26 @@ if (!ranksOk) fail('sorted_by_value', 'ranks are not 1..N');
 for (let i = 1; i < byRank.length; i++) if (byRank[i].implied_value_usd > byRank[i - 1].implied_value_usd) fail('sorted_by_value', 'row ' + (i + 1) + ' outranks ' + i);
 if (!fails.some((f) => f.startsWith('sorted_by_value'))) ok('sorted_by_value', 'ranks 1..' + byRank.length + ', implied value never rises');
 
-const missing = snapshot.watchlist.filter((s) => !seen.has(s));
-if (missing.length) fail('coverage', missing.length + ' watchlist slugs missing: ' + missing.slice(0, 4).join(','));
-else ok('coverage', 'all ' + snapshot.watchlist.length + ' watchlist slugs present, ' + (rows.length - snapshot.watchlist.length) + ' more below the floor');
+// 4 coverage: every launch-candidate watchlist slug is ranked, and no non-candidate is (an eligibility
+// predicate applied independently here, so the gate checks the exclusion rather than trusting the model).
+const protoIndex = new Map(snapshot.protocols.map((p) => [p.slug, p]));
+const DERIV_CATS = new Set(['Bridge', 'Canonical Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'CEX']);
+const isCandidate = (p) => {
+  if (p === undefined) return false;
+  if (!(p.mcap_usd === null && p.gecko_id === null && p.symbol === null)) return false;
+  if (p.category !== null && DERIV_CATS.has(p.category)) return false;
+  if (/\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/.test(p.name)) return false;
+  if (/\b(wrapped|staked|staking)\b/i.test(p.name)) return false;
+  if (/^(Binance|Coinbase|Bybit|Kraken|Bitget|OKX|Bitfinex|Gemini)\b/i.test(p.name)) return false;
+  return true;
+};
+const requiredWatch = snapshot.watchlist.filter((s) => isCandidate(protoIndex.get(s)));
+const missing = requiredWatch.filter((s) => !seen.has(s));
+const rankedNonCand = rows.filter((r) => { const p = protoIndex.get(r.slug); return p !== undefined && !isCandidate(p); });
+const setAside = snapshot.watchlist.length - requiredWatch.length;
+if (missing.length) fail('coverage', missing.length + ' candidate watchlist slugs missing: ' + missing.slice(0, 4).join(','));
+else if (rankedNonCand.length) fail('coverage', rankedNonCand.length + ' non-candidate slug(s) ranked: ' + rankedNonCand.slice(0, 4).map((r) => r.slug).join(','));
+else ok('coverage', 'all ' + requiredWatch.length + ' launch-candidate watchlist slugs present' + (setAside ? ' (' + setAside + ' set aside as non-candidates)' : '') + ', ' + (rows.length - requiredWatch.length) + ' more below the floor');
 
 // 6 screenshots
 const shots = readdirSync(join(out, 'screenshots')).filter((n) => !n.startsWith('.'));

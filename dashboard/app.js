@@ -117,49 +117,74 @@
     return 'Deposit $' + capital + ' of USDC into ' + name + ' on ' + chain + ' and keep the position open.';
   }
 
-  function farmPlan(row) {
-    var chain = chainOf(row);
+  function round2(n) { return Math.round(n * 100) / 100; }
+
+  // A dollar figure for the plan and the budget: whole dollars as "$4", cents as "$0.50", so a reader can
+  // add the seven steps' costs and land exactly on the budget's cash figure.
+  function money(n) {
+    if (n === null || n === undefined || !isFinite(n)) return 'n/a';
+    var v = round2(n);
+    return '$' + (Number.isInteger(v) ? String(v) : v.toFixed(2));
+  }
+
+  // The plan's itemised cash costs, derived once from the row. Every cost farmPlan quotes and every total
+  // farmBudget states reads this object, so the seven steps and the budget reconcile exactly.
+  function farmCostItems(row) {
     var capital = capitalFor(row);
     var hold = holdFor(row.age_days);
-    var gas = capital >= 150 ? 8 : 4;
+    var weeks = Math.ceil(hold / 7);
+    var big = capital >= 150;
+    var walletGas = 0.5;
+    var setupGas = big ? 8 : 4;
+    var weeklyGas = 2;
+    var weeklyTotal = weeklyGas * weeks;
+    var exitGas = big ? 8 : 4;
+    var sellTranche = round2(capital / 3);
+    var swapFee = round2(sellTranche * 0.003);
+    var cash = round2(walletGas + setupGas + weeklyTotal + exitGas + swapFee);
+    return {
+      capital: capital, hold: hold, weeks: weeks,
+      walletGas: walletGas, setupGas: setupGas, weeklyGas: weeklyGas, weeklyTotal: weeklyTotal,
+      exitGas: exitGas, sellTranche: sellTranche, swapFee: swapFee, cash: cash
+    };
+  }
+
+  function farmPlan(row) {
+    var chain = chainOf(row);
+    var c = farmCostItems(row);
     var ageLine = row.age_days === null
       ? 'the protocol reports no start date, so assume a long qualifying window'
-      : 'the protocol has run ' + row.age_days + ' days without a token, so the window is ' + (hold >= 60 ? 'longer' : 'shorter');
+      : 'the protocol has run ' + row.age_days + ' days without a token, so the window is ' + (c.hold >= 60 ? 'longer' : 'shorter');
     return [
-      { text: 'Open a wallet used for ' + row.name + ' alone and keep its seed phrase offline; never farm from a wallet that holds your main funds.', cost: 'under $1 of gas to create the wallet and move the first funds', time: '5 minutes' },
-      { text: actionFor(row, capital, chain), cost: '$' + capital + ' of capital and about $' + gas + ' of gas', time: '15 minutes to set up' },
-      { text: 'Make one qualifying action a week in ' + row.name + ', such as a deposit, a borrow, a swap or a governance vote, so the wallet lands in several snapshots.', cost: 'about $2 of gas a week', time: '10 minutes a week' },
-      { text: 'Hold the position for at least ' + hold + ' days: ' + ageLine + '.', cost: 'the $' + capital + ' stays locked in the position', time: hold + ' days' },
+      { text: 'Open a wallet used for ' + row.name + ' alone and keep its seed phrase offline; never farm from a wallet that holds your main funds.', cost: money(c.walletGas) + ' of gas to create the wallet and move the first funds', time: '5 minutes' },
+      { text: actionFor(row, c.capital, chain), cost: '$' + c.capital + ' of capital and about ' + money(c.setupGas) + ' of gas', time: '15 minutes to set up' },
+      { text: 'Make one qualifying action a week in ' + row.name + ', such as a deposit, a borrow, a swap or a governance vote, so the wallet lands in several snapshots.', cost: money(c.weeklyGas) + ' of gas a week, about ' + money(c.weeklyTotal) + ' over ' + c.weeks + ' weeks', time: '10 minutes a week' },
+      { text: 'Hold the position for at least ' + c.hold + ' days: ' + ageLine + '.', cost: 'the $' + c.capital + ' stays locked in the position', time: c.hold + ' days' },
       { text: 'Check ' + row.name + ' own docs, blog and points page every week for a token announcement, and claim only from the page the protocol publishes itself.', cost: 'no fee to check, and never pay to claim', time: '10 minutes a week' },
-      { text: 'If a token launches, sell no more than a third at launch and keep the rest until the position has returned twice the $' + capital + ' it cost.', cost: 'swap fees of about 0.3% on what you sell', time: 'one session, about 20 minutes' },
+      { text: 'If a token launches, sell no more than a third at launch and keep the rest until the position has returned twice the $' + c.capital + ' it cost.', cost: money(c.exitGas) + ' of exit gas plus a swap fee of about 0.3% (' + money(c.swapFee) + ' on the ~' + money(c.sellTranche) + ' you sell at launch)', time: 'one session, about 20 minutes' },
       { text: 'Write the wallet, the dates and every transaction in a farm log, so the position can be repeated or unwound without guessing.', cost: 'nothing but the log', time: '5 minutes' }
     ];
   }
 
-  // The farm plan's cost and time, totalled from the same capital, hold, gas and action counts the seven
-  // steps use. The page recomputes it from the row, so board.json's farm_budget and the drawer never
-  // disagree: capital stays in the position and is withdrawable; cash is the gas and fees the plan spends.
+  // The farm plan's cost and time, totalled from farmCostItems — the same itemised object the seven steps
+  // quote. The page recomputes it from the row, so board.json's farm_budget and the drawer never disagree:
+  // capital stays in the position and is withdrawable; cash is the five cash items the plan spends.
   function farmBudget(row) {
-    var capital = capitalFor(row);
-    var hold = holdFor(row.age_days);
-    var weeks = Math.ceil(hold / 7);
-    var gasSetup = capital >= 150 ? 8 : 4;
-    var gasWeekly = 2;
-    var gasHold = gasWeekly * weeks;
-    var exitGas = capital >= 150 ? 8 : 4;
-    var cash = gasSetup + gasHold + exitGas;
+    var c = farmCostItems(row);
     return {
-      capital_usd: capital,
-      hold_days: hold,
-      weeks: weeks,
-      gas_setup_usd: gasSetup,
-      gas_weekly_usd: gasWeekly,
-      gas_hold_usd: gasHold,
-      exit_gas_usd: exitGas,
-      cash_cost_usd: cash,
-      all_in_cost_usd: capital + cash,
-      hands_on_minutes: 45 + 20 * weeks,
-      break_even_usd: cash
+      capital_usd: c.capital,
+      hold_days: c.hold,
+      weeks: c.weeks,
+      wallet_gas_usd: c.walletGas,
+      gas_setup_usd: c.setupGas,
+      gas_weekly_usd: c.weeklyGas,
+      gas_hold_usd: c.weeklyTotal,
+      exit_gas_usd: c.exitGas,
+      exit_swap_fee_usd: c.swapFee,
+      cash_cost_usd: c.cash,
+      all_in_cost_usd: round2(c.capital + c.cash),
+      hands_on_minutes: 45 + 20 * c.weeks,
+      break_even_usd: c.cash
     };
   }
 
@@ -592,6 +617,55 @@
     el.appendChild(table);
   }
 
+  // ---------------------------------------------------------------- the exclusion view
+
+  // Watchlisted records the eligibility rule sets aside: a token that already trades, or a wrapped, staked,
+  // bridged or versioned product of one. On a clean watchlist this is empty and the section never shows;
+  // when the watchlist carries one it is named here instead of being ranked on the board.
+  function renderExcluded() {
+    if (!D.excluded || D.excluded.length === 0) return;
+    var host = document.getElementById('excluded');
+    if (!host) {
+      host = document.createElement('section');
+      host.id = 'excluded';
+      host.className = 'market';
+      host.setAttribute('aria-labelledby', 'excluded-title');
+      var market = document.getElementById('market');
+      market.parentNode.insertBefore(host, market);
+    }
+    clear(host);
+    host.hidden = false;
+    var h2 = node('h2', null, 'Set aside from the watchlist');
+    h2.id = 'excluded-title';
+    host.appendChild(h2);
+    host.appendChild(node('p', 'market-note', 'On the watchlist these record a token, or are a wrapped, staked, bridged or versioned product of one that trades, so the radar sets them aside and ranks none of them.'));
+    var table = document.createElement('table');
+    var thead = document.createElement('thead');
+    var hr = document.createElement('tr');
+    ['Protocol', 'Category', 'TVL', 'Why set aside'].forEach(function (label, i) {
+      var cell = document.createElement('th');
+      cell.textContent = label;
+      if (i === 2) cell.className = 'num';
+      hr.appendChild(cell);
+    });
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    var tbody = document.createElement('tbody');
+    D.excluded.forEach(function (p) {
+      var tr = document.createElement('tr');
+      var n = node('td');
+      n.appendChild(node('span', 'proto-name', p.name));
+      n.appendChild(node('span', 'sym', p.slug));
+      tr.appendChild(n);
+      tr.appendChild(node('td', null, p.category || 'Uncategorised'));
+      tr.appendChild(node('td', 'num', usd(p.tvl_usd)));
+      tr.appendChild(node('td', null, p.reason));
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    host.appendChild(table);
+  }
+
   // ---------------------------------------------------------------- the detail view
 
   function renderDrawer(row) {
@@ -661,11 +735,11 @@
     var budget = document.createElement('dl');
     budget.className = 'facts';
     [
-      ['Capital locked', usd(b.capital_usd) + ' for ' + b.hold_days + ' days; withdrawable if the position holds'],
-      ['Gas and fees', usd(b.gas_setup_usd) + ' to set up + ' + usd(b.gas_weekly_usd) + ' a week for ' + b.weeks + ' weeks (' + usd(b.gas_hold_usd) + ') + ' + usd(b.exit_gas_usd) + ' to exit = ' + usd(b.cash_cost_usd) + ' spent'],
-      ['All-in committed', usd(b.all_in_cost_usd) + ' = ' + usd(b.capital_usd) + ' locked + ' + usd(b.cash_cost_usd) + ' spent'],
+      ['Capital locked', money(b.capital_usd) + ' for ' + b.hold_days + ' days; withdrawable if the position holds'],
+      ['Gas and fees', money(b.wallet_gas_usd) + ' to open the wallet + ' + money(b.gas_setup_usd) + ' to set up + ' + money(b.gas_weekly_usd) + ' a week for ' + b.weeks + ' weeks (' + money(b.gas_hold_usd) + ') + ' + money(b.exit_gas_usd) + ' to exit + ' + money(b.exit_swap_fee_usd) + ' of swap fees = ' + money(b.cash_cost_usd) + ' spent'],
+      ['All-in committed', money(b.all_in_cost_usd) + ' = ' + money(b.capital_usd) + ' locked + ' + money(b.cash_cost_usd) + ' spent'],
       ['Hands-on time', hoursMinutes(b.hands_on_minutes) + ' over the ' + b.hold_days + ' day hold'],
-      ['Break-even', 'a launch worth more than ' + usd(b.break_even_usd) + ' of gas and fees, on top of the capital you withdraw']
+      ['Break-even', 'a launch worth more than ' + money(b.break_even_usd) + ' of gas and fees, on top of the capital you withdraw']
     ].forEach(function (pair) {
       var d = node('div');
       d.appendChild(node('dt', null, pair[0]));
@@ -675,7 +749,7 @@
     el.appendChild(budget);
 
     var bnote = node('p', 'why');
-    bnote.textContent = 'The board prices this protocol at ' + usd(row.implied_value_usd) + ' if its record holds; the plan above commits ' + usd(b.all_in_cost_usd) + ', of which ' + usd(b.cash_cost_usd) + ' is spent and ' + usd(b.capital_usd) + ' is capital you can withdraw.';
+    bnote.textContent = 'The board prices this protocol at ' + usd(row.implied_value_usd) + ' if its record holds; the plan above commits ' + money(b.all_in_cost_usd) + ', of which ' + money(b.cash_cost_usd) + ' is spent and ' + money(b.capital_usd) + ' is capital you can withdraw.';
     el.appendChild(bnote);
 
     var h3f = node('h3', null, 'The record');
@@ -768,6 +842,7 @@
   guarded('controls', renderControls);
   guarded('table', renderTable);
   guarded('market', renderMarket);
+  guarded('excluded', renderExcluded);
   guarded('colophon', renderColophon);
   main.setAttribute('aria-busy', 'false');
 

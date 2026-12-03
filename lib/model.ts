@@ -90,10 +90,12 @@ export interface FarmBudget {
   capital_usd: number;
   hold_days: number;
   weeks: number;
+  wallet_gas_usd: number;
   gas_setup_usd: number;
   gas_weekly_usd: number;
   gas_hold_usd: number;
   exit_gas_usd: number;
+  exit_swap_fee_usd: number;
   cash_cost_usd: number;
   all_in_cost_usd: number;
   hands_on_minutes: number;
@@ -163,6 +165,16 @@ export interface LiveRow {
   symbol: string | null;
 }
 
+/** A watchlisted protocol set aside because it fails the launch-candidate rule, with the reason it did. */
+export interface ExcludedRow {
+  slug: string;
+  name: string;
+  category: string | null;
+  tvl_usd: number;
+  mcap_usd: number | null;
+  reason: string;
+}
+
 /** Everything the page needs: the board, the live set, the model it runs and the totals it states. */
 export interface RadarData {
   as_of: string;
@@ -175,6 +187,7 @@ export interface RadarData {
   early_size: number;
   live_size: number;
   live_total: number;
+  excluded_size: number;
   categories: string[];
   chains: string[];
   implied_sum_usd: number;
@@ -182,6 +195,7 @@ export interface RadarData {
   watchlist_implied_sum_usd: number;
   rows: RadarRow[];
   live: LiveRow[];
+  excluded: ExcludedRow[];
 }
 
 /** Why the snapshot is not one this model can score. */
@@ -278,10 +292,12 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   const index = bySlug(snapshot.protocols);
   const chosen = new Map<string, SnapshotProtocol>();
   const watch = new Set(snapshot.watchlist);
-  // The watchlist is the floor: every slug on it is on the board, whatever the model says about it.
+  // The watchlist is the floor, but only for launch candidates: a watchlisted record that records a token,
+  // or is a wrapped/staked/bridged/versioned/exchange product of one that trades, fails the same
+  // eligibility predicate as the early radar. It is therefore not ranked here; excludedRows names it.
   for (const slug of snapshot.watchlist) {
     const p = index.get(slug);
-    if (p !== undefined) chosen.set(slug, p);
+    if (p !== undefined && isLaunchCandidate(p)) chosen.set(slug, p);
   }
   // The early radar: launch candidates the watchlist leaves out, largest TVL first, capped.
   const early = snapshot.protocols
@@ -371,39 +387,98 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
   return 'Deposit $' + capital + ' of USDC into ' + name + ' on ' + chain + ' and keep the position open.';
 }
 
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+
+/** A dollar figure for a step's text and the budget's facts: whole dollars as "$4", cents as "$0.50". */
+export function dollars(n: number): string {
+  const v = round2(n);
+  return '$' + (Number.isInteger(v) ? String(v) : v.toFixed(2));
+}
+
+/**
+ * The plan's itemised cash costs, derived once from the protocol's own record. Every figure the seven
+ * steps quote and every figure farmBudget totals reads this one object, so the plan's steps and its
+ * budget always reconcile: cash_cost_usd is exactly wallet gas + setup gas + weekly gas over the hold +
+ * exit gas + the exit swap fee, and no step quotes a cost the budget omits.
+ */
+export interface FarmCostItems {
+  capital_usd: number;
+  hold_days: number;
+  weeks: number;
+  wallet_gas_usd: number;
+  setup_gas_usd: number;
+  weekly_gas_per_week_usd: number;
+  weekly_gas_total_usd: number;
+  exit_gas_usd: number;
+  sell_tranche_usd: number;
+  exit_swap_fee_usd: number;
+  cash_cost_usd: number;
+  hands_on_minutes: number;
+}
+
+/** The itemised cash model one protocol's farm plan is written and totalled from. */
+export function farmCostItems(p: SnapshotProtocol, age: number | null): FarmCostItems {
+  const capital = capitalFor(p);
+  const hold = holdDaysFor(age);
+  const weeks = Math.ceil(hold / 7);
+  const big = capital >= 150;
+  const walletGas = 0.5;
+  const setupGas = big ? 8 : 4;
+  const weeklyGas = 2;
+  const weeklyTotal = weeklyGas * weeks;
+  const exitGas = big ? 8 : 4;
+  // Sell no more than a third at launch; the exit swap fee is charged on that tranche.
+  const sellTranche = round2(capital / 3);
+  const swapFee = round2(sellTranche * 0.003);
+  const cash = round2(walletGas + setupGas + weeklyTotal + exitGas + swapFee);
+  return {
+    capital_usd: capital,
+    hold_days: hold,
+    weeks,
+    wallet_gas_usd: walletGas,
+    setup_gas_usd: setupGas,
+    weekly_gas_per_week_usd: weeklyGas,
+    weekly_gas_total_usd: weeklyTotal,
+    exit_gas_usd: exitGas,
+    sell_tranche_usd: sellTranche,
+    exit_swap_fee_usd: swapFee,
+    cash_cost_usd: cash,
+    hands_on_minutes: 45 + 20 * weeks,
+  };
+}
+
 /**
  * A protocol's farm plan: seven steps, each an action with a cost and a time. The plan is derived from
  * the protocol's own record (category, chains, TVL, age), never from a hand-written list of names, and
- * dashboard/app.js carries the same function so the page and board.json never disagree.
+ * every cost it quotes is a figure from farmCostItems, the same object farmBudget totals, so the seven
+ * steps and the budget reconcile. dashboard/app.js carries the same function.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
-  const capital = capitalFor(p);
-  const hold = holdDaysFor(age);
-  const gas = capital >= 150 ? 8 : 4;
+  const c = farmCostItems(p, age);
   const ageLine = age === null
     ? 'the protocol reports no start date, so assume a long qualifying window'
-    : 'the protocol has run ' + age + ' days without a token, so the window is ' + (hold >= 60 ? 'longer' : 'shorter');
+    : 'the protocol has run ' + age + ' days without a token, so the window is ' + (c.hold_days >= 60 ? 'longer' : 'shorter');
   return [
     {
       text: 'Open a wallet used for ' + p.name + ' alone and keep its seed phrase offline; never farm from a wallet that holds your main funds.',
-      cost: 'under $1 of gas to create the wallet and move the first funds',
+      cost: dollars(c.wallet_gas_usd) + ' of gas to create the wallet and move the first funds',
       time: '5 minutes',
     },
     {
-      text: actionFor(p, capital, chain),
-      cost: '$' + capital + ' of capital and about $' + gas + ' of gas',
+      text: actionFor(p, c.capital_usd, chain),
+      cost: '$' + c.capital_usd + ' of capital and about ' + dollars(c.setup_gas_usd) + ' of gas',
       time: '15 minutes to set up',
     },
     {
       text: 'Make one qualifying action a week in ' + p.name + ', such as a deposit, a borrow, a swap or a governance vote, so the wallet lands in several snapshots.',
-      cost: 'about $2 of gas a week',
+      cost: dollars(c.weekly_gas_per_week_usd) + ' of gas a week, about ' + dollars(c.weekly_gas_total_usd) + ' over ' + c.weeks + ' weeks',
       time: '10 minutes a week',
     },
     {
-      text: 'Hold the position for at least ' + hold + ' days: ' + ageLine + '.',
-      cost: 'the $' + capital + ' stays locked in the position',
-      time: hold + ' days',
+      text: 'Hold the position for at least ' + c.hold_days + ' days: ' + ageLine + '.',
+      cost: 'the $' + c.capital_usd + ' stays locked in the position',
+      time: c.hold_days + ' days',
     },
     {
       text: 'Check ' + p.name + ' own docs, blog and points page every week for a token announcement, and claim only from the page the protocol publishes itself.',
@@ -411,8 +486,8 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       time: '10 minutes a week',
     },
     {
-      text: 'If a token launches, sell no more than a third at launch and keep the rest until the position has returned twice the $' + capital + ' it cost.',
-      cost: 'swap fees of about 0.3% on what you sell',
+      text: 'If a token launches, sell no more than a third at launch and keep the rest until the position has returned twice the $' + c.capital_usd + ' it cost.',
+      cost: dollars(c.exit_gas_usd) + ' of exit gas plus a swap fee of about 0.3% (' + dollars(c.exit_swap_fee_usd) + ' on the ~' + dollars(c.sell_tranche_usd) + ' you sell at launch)',
       time: 'one session, about 20 minutes',
     },
     {
@@ -424,33 +499,28 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
 }
 
 /**
- * The cost and time of a protocol's farm plan, totalled from the same inputs farmSteps uses: the capital
- * the protocol's TVL sets, the hold its age sets, the setup and weekly gas, and the minutes each step
- * takes. Capital is money that stays in the position and is withdrawable; cash_cost is gas and fees the
- * plan spends and must earn back, so it is the plan's break-even. dashboard/app.js carries the same
- * function and recomputes it from each row, so board.json and the page never disagree.
+ * The cost and time of a protocol's farm plan, totalled from farmCostItems — the same itemised object the
+ * seven steps quote, so the budget and the steps always reconcile. Capital is money that stays in the
+ * position and is withdrawable; cash_cost is the five cash items (wallet, setup, weekly, exit gas, swap
+ * fee) the plan spends and must earn back, so it is the plan's break-even. dashboard/app.js carries the
+ * same function and recomputes it from each row, so board.json and the page never disagree.
  */
 export function farmBudget(p: SnapshotProtocol, age: number | null): FarmBudget {
-  const capital = capitalFor(p);
-  const hold = holdDaysFor(age);
-  const weeks = Math.ceil(hold / 7);
-  const gasSetup = capital >= 150 ? 8 : 4;
-  const gasWeekly = 2;
-  const gasHold = gasWeekly * weeks;
-  const exitGas = capital >= 150 ? 8 : 4;
-  const cash = gasSetup + gasHold + exitGas;
+  const c = farmCostItems(p, age);
   return {
-    capital_usd: capital,
-    hold_days: hold,
-    weeks,
-    gas_setup_usd: gasSetup,
-    gas_weekly_usd: gasWeekly,
-    gas_hold_usd: gasHold,
-    exit_gas_usd: exitGas,
-    cash_cost_usd: cash,
-    all_in_cost_usd: capital + cash,
-    hands_on_minutes: 45 + 20 * weeks,
-    break_even_usd: cash,
+    capital_usd: c.capital_usd,
+    hold_days: c.hold_days,
+    weeks: c.weeks,
+    wallet_gas_usd: c.wallet_gas_usd,
+    gas_setup_usd: c.setup_gas_usd,
+    gas_weekly_usd: c.weekly_gas_per_week_usd,
+    gas_hold_usd: c.weekly_gas_total_usd,
+    exit_gas_usd: c.exit_gas_usd,
+    exit_swap_fee_usd: c.exit_swap_fee_usd,
+    cash_cost_usd: c.cash_cost_usd,
+    all_in_cost_usd: round2(c.capital_usd + c.cash_cost_usd),
+    hands_on_minutes: c.hands_on_minutes,
+    break_even_usd: c.cash_cost_usd,
   };
 }
 
@@ -470,6 +540,33 @@ export function liveRows(snapshot: Snapshot): LiveRow[] {
       change_7d: p.change_7d,
       symbol: p.symbol,
     }));
+}
+
+/** Why a protocol that records no token is still not a launch candidate: the derivative rule it trips. */
+function excludeReason(p: SnapshotProtocol): string {
+  if (!isPreToken(p)) return 'records a token that already trades';
+  if (p.category !== null && DERIVATIVE_CATEGORIES.has(p.category)) return 'a ' + p.category.toLowerCase() + ' product of a token that already trades';
+  if (VERSIONED.test(p.name)) return 'a versioned pool of another protocol';
+  if (DERIVATIVE_WORD.test(p.name)) return 'a wrapped or staked product of a token that already trades';
+  if (EXCHANGE_PREFIX.test(p.name)) return "an exchange's own product";
+  return 'not a launch candidate';
+}
+
+/**
+ * The exclusion view: watchlisted protocols that the eligibility predicate sets aside, so a watchlist
+ * entry that records a token or is a wrapped/staked/bridged/versioned/exchange product is named here
+ * instead of being ranked on the board. On a snapshot whose watchlist is already clean this is empty.
+ */
+export function excludedRows(snapshot: Snapshot): ExcludedRow[] {
+  const watch = new Set(snapshot.watchlist);
+  const index = bySlug(snapshot.protocols);
+  const out: ExcludedRow[] = [];
+  for (const slug of snapshot.watchlist) {
+    const p = index.get(slug);
+    if (p === undefined || isLaunchCandidate(p)) continue;
+    out.push({ slug: p.slug, name: p.name, category: p.category, tvl_usd: p.tvl_usd, mcap_usd: p.mcap_usd, reason: excludeReason(p) });
+  }
+  return out.sort((a, b) => b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
 }
 
 /** A board row's compact form for data.js. */
@@ -499,6 +596,7 @@ export function radarRow(row: BoardRow): RadarRow {
 export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): { board: BoardRow[]; radar: RadarData } {
   const board = buildBoard(snapshot, model);
   const live = liveRows(snapshot);
+  const excluded = excludedRows(snapshot);
   const watch = new Set(snapshot.watchlist);
   const early = board.filter((r) => !watch.has(r.slug)).length;
   const categories = [...new Set(board.map((r) => r.category ?? 'Uncategorised'))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
@@ -514,6 +612,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     early_size: early,
     live_size: live.length,
     live_total: snapshot.protocols.filter((p) => !isPreToken(p)).length,
+    excluded_size: excluded.length,
     categories,
     chains: chainNames,
     implied_sum_usd: board.reduce((n, r) => n + r.implied_value_usd, 0),
@@ -521,6 +620,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     watchlist_implied_sum_usd: board.filter((r) => watch.has(r.slug)).reduce((n, r) => n + r.implied_value_usd, 0),
     rows: board.map(radarRow),
     live,
+    excluded,
   };
   return { board, radar };
 }
@@ -565,8 +665,19 @@ export function parseSnapshot(text: string): Snapshot {
 /** Why a board is not one the gate will take, or null: coverage, ranks, order, one shared implied value, farm steps. */
 export function boardIssue(board: BoardRow[], snapshot: Snapshot): string | null {
   const slugs = new Set(board.map((r) => r.slug));
-  const missing = snapshot.watchlist.filter((s) => !slugs.has(s));
+  const index = bySlug(snapshot.protocols);
+  // Coverage is over launch-candidate watchlist slugs: a watchlisted record that fails the eligibility
+  // predicate (a token, or a wrapped/staked/versioned/exchange product) belongs in the exclusion view.
+  const requiredWatch = snapshot.watchlist.filter((s) => {
+    const p = index.get(s);
+    return p !== undefined && isLaunchCandidate(p);
+  });
+  const missing = requiredWatch.filter((s) => !slugs.has(s));
   if (missing.length > 0) return 'the board misses ' + missing.length + ' watchlist slug(s): ' + missing.slice(0, 5).join(', ');
+  for (const r of board) {
+    const p = index.get(r.slug);
+    if (p !== undefined && !isLaunchCandidate(p)) return 'the board ranks a non-candidate: ' + r.slug;
+  }
   if (board.length < 100) return 'the board holds ' + board.length + ' rows, fewer than the gate 100';
   const ranks = board.map((r) => r.rank).sort((a, b) => a - b);
   for (let i = 0; i < ranks.length; i++) if (ranks[i] !== i + 1) return 'rank ' + (i + 1) + ' is ' + ranks[i];
